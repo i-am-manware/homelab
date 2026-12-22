@@ -1,0 +1,21 @@
+- My Apps:
+    - Nextcloud:
+        icon: nextcloud.png
+        href: http://homelab.local:8080
+        description: Files
+    - Immich:
+        icon: immich.png
+        href: http://homelab.local:2283
+        description: Photos
+    - Jellyfin:
+        icon: jellyfin.png
+        href: http://homelab.local:8096
+        description: Movies and TV
+    - Navidrome:
+        icon: navidrome.png
+        href: http://homelab.local:4533
+        description: Music
+    - Pi-hole:
+        icon: pi-hole.png
+        href: http://homelab.local:8081/admin
+        description: Ad blocker

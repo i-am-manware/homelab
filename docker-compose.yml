@@ -1,0 +1,176 @@
+# The "top secret file". It tells Docker which apps to run and how.
+# Passwords and settings live in the .env file next to this one.
+# COMPOSE_PROFILES in .env decides which apps are switched on.
+name: homelab
+
+services:
+  # ---------- Home page with links to all your apps ----------
+  homepage:
+    profiles: [homepage]
+    image: ghcr.io/gethomepage/homepage:latest
+    ports:
+      - "3000:3000"
+    environment:
+      # Allows any address to open the home page. It only holds links.
+      # If you add widgets with API keys, list your own addresses here instead.
+      HOMEPAGE_ALLOWED_HOSTS: "*"
+    volumes:
+      - ./homepage:/app/config
+    restart: unless-stopped
+
+  # ---------- Nextcloud (your own Google Drive) ----------
+  nextcloud:
+    profiles: [nextcloud]
+    image: nextcloud:35-apache
+    ports:
+      - "8080:80"
+    environment:
+      MYSQL_HOST: nextcloud-db
+      MYSQL_DATABASE: nextcloud
+      MYSQL_USER: nextcloud
+      MYSQL_PASSWORD: ${NEXTCLOUD_DB_PASSWORD}
+      REDIS_HOST: nextcloud-redis
+      NEXTCLOUD_ADMIN_USER: admin
+      NEXTCLOUD_ADMIN_PASSWORD: ${APP_PASSWORD}
+      # Home network and Tailscale addresses, so a changed IP does not lock you out
+      NEXTCLOUD_TRUSTED_DOMAINS: "localhost ${SERVER_NAME} *.local 192.168.*.* 10.*.*.* 172.*.*.* 100.*.*.* *.ts.net"
+    volumes:
+      - ./data/nextcloud/html:/var/www/html
+    depends_on:
+      nextcloud-db:
+        condition: service_healthy
+      nextcloud-redis:
+        condition: service_started
+    restart: unless-stopped
+
+  nextcloud-cron:
+    profiles: [nextcloud]
+    image: nextcloud:35-apache
+    entrypoint: /cron.sh
+    volumes:
+      - ./data/nextcloud/html:/var/www/html
+    depends_on:
+      - nextcloud
+    restart: unless-stopped
+
+  nextcloud-db:
+    profiles: [nextcloud]
+    image: mariadb:11.8
+    command: --transaction-isolation=READ-COMMITTED
+    environment:
+      MARIADB_RANDOM_ROOT_PASSWORD: "yes"
+      MARIADB_DATABASE: nextcloud
+      MARIADB_USER: nextcloud
+      MARIADB_PASSWORD: ${NEXTCLOUD_DB_PASSWORD}
+    volumes:
+      - ./data/nextcloud/db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  nextcloud-redis:
+    profiles: [nextcloud]
+    image: redis:8-alpine
+    restart: unless-stopped
+
+  # ---------- Immich (your own Google Photos) ----------
+  immich-server:
+    profiles: [immich]
+    image: ghcr.io/immich-app/immich-server:v4
+    ports:
+      - "2283:2283"
+    environment:
+      TZ: ${TZ}
+      DB_HOSTNAME: immich-db
+      DB_USERNAME: postgres
+      DB_DATABASE_NAME: immich
+      DB_PASSWORD: ${IMMICH_DB_PASSWORD}
+      REDIS_HOSTNAME: immich-redis
+    volumes:
+      - ./data/immich/library:/data
+      - ./data/immich/cache:/cache
+      - /etc/localtime:/etc/localtime:ro
+    depends_on:
+      - immich-redis
+      - immich-db
+    restart: unless-stopped
+
+  immich-machine-learning:
+    profiles: [immich]
+    image: ghcr.io/immich-app/immich-machine-learning:v4
+    environment:
+      TZ: ${TZ}
+    volumes:
+      - immich-model-cache:/cache
+    restart: unless-stopped
+
+  immich-redis:
+    profiles: [immich]
+    image: valkey/valkey:9
+    healthcheck:
+      test: redis-cli ping | grep -q PONG || exit 1
+    restart: unless-stopped
+
+  immich-db:
+    profiles: [immich]
+    image: ghcr.io/immich-app/postgres:19-vectorchord1.5.0
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: immich
+      POSTGRES_PASSWORD: ${IMMICH_DB_PASSWORD}
+      POSTGRES_INITDB_ARGS: "--data-checksums"
+    volumes:
+      - ./data/immich/postgres:/var/lib/postgresql/data
+    shm_size: 128mb
+    restart: unless-stopped
+
+  # ---------- Navidrome (your own Spotify) ----------
+  navidrome:
+    profiles: [navidrome]
+    image: deluan/navidrome:latest
+    user: "${PUID}:${PGID}"
+    ports:
+      - "4533:4533"
+    environment:
+      TZ: ${TZ}
+    volumes:
+      - ./data/navidrome:/data
+      - ./media/music:/music:ro
+    restart: unless-stopped
+
+  # ---------- Jellyfin (your own Netflix) ----------
+  jellyfin:
+    profiles: [jellyfin]
+    image: jellyfin/jellyfin:latest
+    user: "${PUID}:${PGID}"
+    ports:
+      - "8096:8096"
+    environment:
+      TZ: ${TZ}
+    volumes:
+      - ./data/jellyfin/config:/config
+      - ./data/jellyfin/cache:/cache
+      - ./media:/media
+    restart: unless-stopped
+
+  # ---------- Pi-hole (ad blocker for your whole network) ----------
+  pihole:
+    profiles: [pihole]
+    image: pihole/pihole:latest
+    ports:
+      - "53:53/tcp"
+      - "53:53/udp"
+      - "8081:80/tcp"
+    environment:
+      TZ: ${TZ}
+      FTLCONF_webserver_api_password: ${APP_PASSWORD}
+      FTLCONF_dns_listeningMode: ALL
+    volumes:
+      - ./data/pihole:/etc/pihole
+    restart: unless-stopped
+
+volumes:
+  immich-model-cache:
